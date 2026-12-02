@@ -1,0 +1,56 @@
+name: Publish Soch web app
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag containing the matching Soch web ZIP
+        required: true
+        type: string
+        default: v3.3
+permissions:
+  contents: read
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the website from this release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Expected a numeric release tag such as v3.3" >&2
+            exit 1
+          fi
+          archive="Soch-Web-${RELEASE_TAG#v}.zip"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$archive"
+          if [[ "$RELEASE_TAG" == "v3.3" ]]; then
+            echo "a3a18892eb7dec8e894c73a7bf81d74bec697fe8c15e2e111512dae5c5b214fc  $archive" | sha256sum --check
+          fi
+          unzip -q "$archive" -d site
+          test -s site/index.html
+          test -s site/service-worker.js
+          test -s site/gatecs-course.json
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish website
+        id: deploy
+        uses: actions/deploy-pages@v4
