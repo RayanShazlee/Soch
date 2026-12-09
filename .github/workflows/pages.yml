@@ -6,7 +6,7 @@ on:
         description: Release tag containing the matching Soch web ZIP
         required: true
         type: string
-        default: v3.6
+        default: v3.7
 permissions:
   contents: read
 concurrency:
