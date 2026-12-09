@@ -1,0 +1,58 @@
+name: Assemble verified Soch 3.7 downloads
+on:
+  push:
+    branches: [build/soch-3.7]
+    paths: [.github/workflows/assemble-soch-3-7.yml]
+permissions:
+  contents: write
+concurrency:
+  group: assemble-soch-3-7
+  cancel-in-progress: false
+jobs:
+  publish-downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruct and verify release files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "a89b55d2bb644d866444fbd61ca5a013276836112421402ed2c91e5d0f5be1db  release/Soch-3.7-update.zip" | sha256sum --check
+          unzip -q release/Soch-3.7-update.zip -d release
+          gh release download v3.6 --repo "$GITHUB_REPOSITORY" --pattern 'Soch-3.6.apk' --pattern 'Soch-Web-3.6.zip'
+          python3 release/rebuild.py Soch-3.6.apk release/apk.patch.gz Soch-3.7.apk
+          python3 release/rebuild.py Soch-Web-3.6.zip release/web.patch.gz Soch-Web-3.7.zip
+          echo "67ecb76a16e630492eb7466d7151cde50972140d6a2d65ac476a2efb5cc6b4a0  Soch-3.7.apk" | sha256sum --check
+          echo "31b993cb52aa65bedcf4cd3bcc4f68a52284c91a01c2861dc29473f68c583ed9  Soch-Web-3.7.zip" | sha256sum --check
+      - name: Attach the verified files and publish version 3.7
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view v3.7 --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release create v3.7 --repo "$GITHUB_REPOSITORY" --target main --draft \
+              --title 'Soch 3.7' --notes 'Open the Privacy Policy directly from the Soch Home screen on Android and web.'
+          fi
+          release_id=$(gh release view v3.7 --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          assets="repos/$GITHUB_REPOSITORY/releases/$release_id/assets"
+          for file in Soch-3.7.apk Soch-Web-3.7.zip; do
+            expected="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            asset=$(gh api "$assets" | jq -c --arg name "$file" '.[] | select(.name == $name)')
+            if [[ -z "$asset" ]]; then
+              gh release upload v3.7 "$file" --repo "$GITHUB_REPOSITORY"
+              asset=$(gh api "$assets" | jq -c --arg name "$file" '.[] | select(.name == $name)')
+            fi
+            if [[ -z "$asset" ]] || ! jq -e --arg expected "$expected" '.state == "uploaded" and .digest == $expected' <<<"$asset" >/dev/null; then
+              echo "Could not verify uploaded file $file" >&2
+              exit 1
+            fi
+          done
+          if [[ "$(gh release view v3.7 --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == "true" ]]; then
+            gh release edit v3.7 --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
