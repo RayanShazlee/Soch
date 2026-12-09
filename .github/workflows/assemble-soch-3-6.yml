@@ -1,0 +1,35 @@
+name: Assemble verified Soch 3.6 downloads
+on:
+  push:
+    branches: [build/soch-3.6]
+    paths: [.github/workflows/assemble-soch-3-6.yml]
+permissions:
+  contents: write
+jobs:
+  publish-downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruct and verify the signed APK and web archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "7064be9d1acd9a1f4da5f2045da4a990da544857f1a89756b98fa41cc0f0a6d8  release/Soch-3.6-update.zip" | sha256sum --check
+          unzip -q release/Soch-3.6-update.zip -d release
+          gh release download v3.5 --repo "$GITHUB_REPOSITORY" --pattern 'Soch-3.5.apk' --pattern 'Soch-Web-3.5.zip'
+          python3 release/rebuild.py Soch-3.5.apk release/apk.patch.gz Soch-3.6.apk
+          python3 release/rebuild.py Soch-Web-3.5.zip release/web.patch.gz Soch-Web-3.6.zip
+          echo "71957ff427631e9d0c3f4bc6bdb75279d28e65c3d90df666eb0b0ff620627474  Soch-3.6.apk" | sha256sum --check
+          echo "7fc80c69f97fef5f94dca3e3af63139f4dd056936ac38296de0ef2a8fa103727  Soch-Web-3.6.zip" | sha256sum --check
+          for file in Soch-3.6.apk Soch-Web-3.6.zip; do
+            expected="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            uploaded=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v3.6" | jq -r --arg name "$file" '.assets[] | select(.name == $name and .state == "uploaded") | .digest')
+            if [[ "$uploaded" == "$expected" ]]; then continue; fi
+            if [[ -n "$uploaded" ]]; then echo "Unexpected existing release file: $file" >&2; exit 1; fi
+            gh release upload v3.6 "$file" --repo "$GITHUB_REPOSITORY" --clobber
+          done
